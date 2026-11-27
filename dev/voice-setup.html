@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up your voice · Shashwat Upadhyay</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.5 "DM Sans", system-ui, sans-serif; }
+    body { max-width: 32rem; margin: 7vh auto; padding: 1.5rem; }
+    h1 { font-size: clamp(2rem, 8vw, 3rem); line-height: 1.05; letter-spacing: -.05em; margin-bottom: 1rem; }
+    h2 { font-size: 1.05rem; margin-top: 1.6rem; }
+    section { border-block-start: 1px solid GrayText; margin-top: 1.5rem; }
+    button, .file { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: .65rem 1rem; min-height: 44px; border: 1px solid GrayText; border-radius: .45rem; font: inherit; cursor: pointer; color: CanvasText; background: Canvas; }
+    button:enabled:hover, .file:hover { border-color: currentColor; }
+    button:disabled { opacity: .55; cursor: default; }
+    .primary { color: Canvas; background: CanvasText; }
+    .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+    audio { display: block; width: 100%; margin: 1rem 0; }
+    .file { position: relative; } .file:focus-within { outline: 2px solid Highlight; }
+    .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+    [hidden] { display:none; } a { color: inherit; } #status { min-height: 1.5em; }
+  </style>
+</head>
+<body>
+  <a href="/#ask">← Ask Shashwat</a>
+  <h1>Set up your voice</h1>
+  <p>Record 10–20 seconds in your normal speaking voice. Use a quiet room and speak at the pace you want visitors to hear. Your recording stays on this computer.</p>
+  <section>
+    <h2>Your recording</h2>
+    <p>Try saying “Hi, I’m Shashwat. I work on machine learning and digital twins. One of my favourite projects was modelling traffic in Jaipur.”</p>
+    <div class="actions"><button type="button" id="record">Record my voice</button><label class="file">Choose audio<input type="file" accept="audio/*,.m4a" aria-label="Choose audio"></label></div>
+    <audio id="clip" controls hidden aria-label="Your recording"></audio>
+    <button type="button" id="save" class="primary" disabled>Use this as my AI voice</button>
+  </section>
+  <section id="sample" hidden>
+    <h2>Compare your voice</h2>
+    <label for="original">Your saved recording</label>
+    <audio id="original" controls aria-label="Your saved recording"></audio>
+    <label for="sample-text">What should the AI say?</label>
+    <textarea id="sample-text" rows="3" maxlength="300" style="display:block;width:100%;box-sizing:border-box;font:inherit;padding:8px;margin:6px 0 12px">Hi, I am Shashwat Upadhyay. I work on machine learning and computer vision.</textarea>
+    <button type="button" id="preview">Generate a sample</button>
+    <audio id="result" controls hidden aria-label="AI voice sample"></audio>
+  </section>
+  <p id="status" role="status"></p>
+  <script type="module">
+    const get = id => document.getElementById(id);
+    const record = get("record"), save = get("save"), clip = get("clip"), status = get("status");
+    const picker = document.querySelector("input[type=file]");
+    let chosen, recorder, timer, elapsed, activeStream;
+    const endpoint = "/api/portfolio-voice/";
+    const post = (name, body) => fetch(endpoint + name, { method: "POST", body });
+    function display(player, blob) {
+      if (player.src) URL.revokeObjectURL(player.src);
+      player.src = URL.createObjectURL(blob);
+      player.hidden = false;
+    }
+    function choose(blob) {
+      if (!blob || !blob.size) return;
+      chosen = blob; display(clip, blob); save.disabled = false;
+      status.textContent = "Listen to the recording, then save it if it sounds like you.";
+    }
+    async function refreshOriginal() {
+      const response = await post("original");
+      if (response.ok) display(get("original"), await response.blob());
+    }
+    function release() {
+      clearTimeout(timer); clearInterval(elapsed);
+      activeStream?.getTracks().forEach(track => track.stop()); activeStream = undefined;
+    }
+    picker.onchange = () => choose(picker.files[0]);
+    record.onclick = async () => {
+      if (recorder?.state === "recording") { recorder.stop(); return; }
+      record.disabled = true;
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = ["audio/webm;codecs=opus","audio/mp4","audio/ogg;codecs=opus"].find(v => MediaRecorder.isTypeSupported(v));
+        if (!mime) throw Error();
+        recorder = new MediaRecorder(activeStream, { mimeType: mime });
+        const chunks = [];
+        recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+        recorder.onstop = () => {
+          release(); record.textContent = "Record again"; picker.disabled = false;
+          choose(new Blob(chunks, { type: mime }));
+        };
+        recorder.start(); save.disabled = picker.disabled = true;
+        record.textContent = "Finish recording";
+        status.textContent = "Recording…";
+        const started = Date.now();
+        elapsed = setInterval(() => { status.textContent = "Recording · " + Math.floor((Date.now()-started)/1000) + " seconds"; }, 1000);
+        timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 20000);
+      } catch { release(); status.textContent = "Allow microphone access or choose an existing recording."; }
+      finally { record.disabled = false; }
+    };
+    save.onclick = async () => {
+      if (!chosen) return;
+      save.disabled = record.disabled = picker.disabled = true;
+      try {
+        const response = await post("reference", chosen);
+        if (!response.ok) throw Error(response.status === 422 ? "Record at least six seconds of clear speech." : response.status === 413 ? "Choose an audio file smaller than 8 MB." : "Use a WAV, MP3, M4A, WebM or Ogg recording and try again.");
+        status.textContent = "Voice saved. You can hear a sample or open Ask Shashwat.";
+        get("sample").hidden = false;
+        get("result").hidden = true;
+        await refreshOriginal();
+      } catch (e) { status.textContent = e.message; }
+      finally { save.disabled = record.disabled = picker.disabled = false; }
+    };
+    get("preview").onclick = async () => {
+      get("preview").disabled = true; status.textContent = "Preparing a sample…";
+      try {
+        const text = get("sample-text").value.trim(); if (!text) throw Error();
+        const response = await post("speak", text);
+        if (!response.ok || response.headers.get("X-Portfolio-Voice") !== "personal") throw Error();
+        const player = get("result"); display(player, await response.blob());
+        status.textContent = "Your sample is ready."; await player.play().catch(() => {});
+      } catch { status.textContent = "The voice sample couldn’t play. Try again."; }
+      finally { get("preview").disabled = false; }
+    };
+    window.addEventListener("pagehide", release);
+    try {
+      const state = await (await post("status")).json();
+      if (state.personal) { get("sample").hidden = false; await refreshOriginal(); status.textContent = "Your Indian-English AI voice is active. You can compare it with your saved recording."; }
+      if (!state.engine) throw Error();
+    } catch {
+      record.disabled = save.disabled = picker.disabled = true;
+      status.textContent = "Run dev/setup-voice.ps1 -PersonalVoice on this Windows computer, then reopen this page.";
+    }
+  </script>
+</body>
+</html>
